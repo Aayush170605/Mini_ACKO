@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Original illustration: renewing a policy. -->
+  <rect width="240" height="160" rx="22" fill="#e6f7f0"/>
+  <circle cx="40" cy="36" r="24" fill="#c9efdf"/>
+  <rect x="66" y="26" width="108" height="108" rx="16" fill="#fff" stroke="#c2e9d8" stroke-width="2"/>
+  <path d="M66 42 A16 16 0 0 1 82 26 H158 A16 16 0 0 1 174 42 V54 H66 Z" fill="#7d63f0"/>
+  <rect x="88" y="18" width="8" height="18" rx="4" fill="#4a2fc4"/>
+  <rect x="144" y="18" width="8" height="18" rx="4" fill="#4a2fc4"/>
+  <g fill="#e4dcff">
+    <rect x="82" y="66" width="16" height="14" rx="4"/><rect x="104" y="66" width="16" height="14" rx="4"/>
+    <rect x="126" y="66" width="16" height="14" rx="4"/><rect x="148" y="66" width="16" height="14" rx="4"/>
+    <rect x="82" y="88" width="16" height="14" rx="4"/><rect x="104" y="88" width="16" height="14" rx="4"/>
+    <rect x="82" y="110" width="16" height="14" rx="4"/>
+  </g>
+  <rect x="126" y="88" width="16" height="14" rx="4" fill="#5b3fd9"/>
+  <circle cx="176" cy="118" r="30" fill="#12805c"/>
+  <path d="M163 118 A13 13 0 1 0 168 107" stroke="#fff" stroke-width="5" stroke-linecap="round"/>
+  <path d="M160 103 L168 107 L165 115" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

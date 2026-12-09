@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mini-acko-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "ACKO_DB_PATH=demo.db",
+        ".venv/bin/uvicorn", "app.main:app", "--port", "8010"
+      ],
+      "port": 8010
+    }
+  ]
+}

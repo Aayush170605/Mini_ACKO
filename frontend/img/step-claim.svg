@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Original illustration: filing and settling a claim. -->
+  <rect width="240" height="160" rx="22" fill="#fff4e0"/>
+  <circle cx="204" cy="34" r="22" fill="#ffe6b8"/>
+  <rect x="58" y="18" width="104" height="126" rx="14" fill="#fff" stroke="#f3dcae" stroke-width="2"/>
+  <rect x="74" y="34" width="72" height="9" rx="4.5" fill="#5b3fd9"/>
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <rect x="74" y="58" width="14" height="14" rx="4" fill="#e3f6ee"/>
+    <path d="M77 65 L80 68 L85 61" stroke="#12805c" stroke-width="3"/>
+    <rect x="74" y="82" width="14" height="14" rx="4" fill="#e3f6ee"/>
+    <path d="M77 89 L80 92 L85 85" stroke="#12805c" stroke-width="3"/>
+    <rect x="74" y="106" width="14" height="14" rx="4" fill="#efebff"/>
+  </g>
+  <rect x="96" y="61" width="50" height="8" rx="4" fill="#e4dcff"/>
+  <rect x="96" y="85" width="40" height="8" rx="4" fill="#e4dcff"/>
+  <rect x="96" y="109" width="46" height="8" rx="4" fill="#efebff"/>
+  <circle cx="170" cy="110" r="30" fill="#ffd166" stroke="#f0b429" stroke-width="5"/>
+  <text x="170" y="121" text-anchor="middle" font-family="system-ui, sans-serif" font-size="30" font-weight="800" fill="#7a4b00">₹</text>
+</svg>

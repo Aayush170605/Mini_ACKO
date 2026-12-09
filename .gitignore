@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+*.pyc
+acko_mini.db
+demo.db

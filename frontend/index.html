@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Mini ACKO: a learning project that shows buying, renewing and claiming insurance, built with FastAPI and SQLite.">
+  <title>Mini ACKO · Insurance made simple</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b3fd9'/%3E%3Cpath d='M16 6l8 3v6c0 5-3.5 8.5-8 11-4.5-2.5-8-6-8-11V9z' fill='white'/%3E%3C/svg%3E">
+  <!-- Apply saved text size and theme before the page paints, so it never flickers. -->
+  <script>
+    (function () {
+      var size = localStorage.getItem("acko.textSize") || "normal";
+      var theme = localStorage.getItem("acko.theme") || "auto";
+      if (theme === "auto") theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.textSize = size;
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
+  <!-- ?v=... is "cache busting": bump it when these files change so browsers fetch the new copy. -->
+  <link rel="stylesheet" href="/static/styles.css?v=1.2.0">
+</head>
+<body>
+  <a class="skip-link" href="#view">Skip to main content</a>
+
+  <div class="app">
+    <!-- Sidebar navigation. Links use #hash routes, handled in app.js. -->
+    <aside class="sidebar" id="sidebar" aria-label="Main menu">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5.5-3.6 9.3-8 11-4.4-1.7-8-5.5-8-11V5z"/></svg>
+        </span>
+        <span>
+          <span class="brand-name">Mini ACKO</span>
+          <span class="brand-sub">Insurance made simple</span>
+        </span>
+      </div>
+
+      <nav class="nav" aria-label="Pages">
+        <a href="#/home"      data-route="home"><span data-icon="home"></span>Home</a>
+        <a href="#/customers" data-route="customers"><span data-icon="users"></span>Customers</a>
+        <a href="#/policies"  data-route="policies"><span data-icon="shield"></span>Policies</a>
+        <a href="#/claims"    data-route="claims"><span data-icon="file"></span>Claims</a>
+        <a href="#/help"      data-route="help"><span data-icon="help"></span>How it works</a>
+      </nav>
+
+      <!-- Comfort settings: bigger text and light/dark theme, remembered in this browser. -->
+      <section class="prefs" aria-labelledby="prefs-title">
+        <h2 id="prefs-title" class="prefs-title">Display</h2>
+        <div class="prefs-row">
+          <span class="prefs-label" id="size-label">Text size</span>
+          <div class="pill-group" role="group" aria-labelledby="size-label">
+            <button type="button" data-text-size="normal" aria-label="Normal text">A</button>
+            <button type="button" data-text-size="large" aria-label="Large text" class="a2">A</button>
+            <button type="button" data-text-size="xl" aria-label="Extra large text" class="a3">A</button>
+          </div>
+        </div>
+        <div class="prefs-row">
+          <span class="prefs-label" id="theme-label">Theme</span>
+          <div class="pill-group" role="group" aria-labelledby="theme-label">
+            <button type="button" data-theme-choice="light" aria-label="Light theme"><span data-icon="sun"></span></button>
+            <button type="button" data-theme-choice="auto" aria-label="Match my device">Auto</button>
+            <button type="button" data-theme-choice="dark" aria-label="Dark theme"><span data-icon="moon"></span></button>
+          </div>
+        </div>
+      </section>
+
+      <div class="sidebar-foot">
+        <a class="docs-link" href="/docs" target="_blank" rel="noopener">
+          <span data-icon="code"></span>API docs <span class="sr-only">(opens in a new tab)</span>
+        </a>
+        <div class="health" id="health" role="status">
+          <span class="dot" aria-hidden="true"></span><span class="health-text">Checking connection…</span>
+        </div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+
+    <main class="main">
+      <header class="topbar">
+        <button class="icon-btn menu-btn" id="menu-btn" aria-label="Open menu" aria-controls="sidebar" aria-expanded="false">
+          <span data-icon="menu"></span>
+        </button>
+        <div class="titles">
+          <h1 id="page-title">Home</h1>
+          <p id="page-subtitle" class="muted"></p>
+        </div>
+        <div class="topbar-actions" id="page-actions"></div>
+      </header>
+
+      <section id="view" class="view" tabindex="-1" aria-live="polite"></section>
+
+      <footer class="site-foot">
+        <p><strong>Mini ACKO</strong> is a learning project built with FastAPI, SQLite and plain JavaScript.
+          It is not affiliated with or endorsed by ACKO, and no real insurance is sold here.</p>
+        <p><a href="/docs" target="_blank" rel="noopener">API docs</a> · <a href="#/help">How it works</a></p>
+      </footer>
+    </main>
+  </div>
+
+  <!-- One modal for every form, multi-step flow and confirmation. Native <dialog> gives
+       Esc-to-close, focus trapping and a backdrop for free. -->
+  <dialog class="modal" id="modal" aria-labelledby="modal-title">
+    <form method="dialog" class="modal-card" id="modal-form" novalidate>
+      <header class="modal-head">
+        <div>
+          <p class="modal-step" id="modal-step" hidden></p>
+          <h2 id="modal-title"></h2>
+        </div>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><span data-icon="x"></span></button>
+      </header>
+      <ol class="progress" id="modal-progress" hidden></ol>
+      <div class="modal-body" id="modal-body"></div>
+      <footer class="modal-foot">
+        <button type="button" class="btn btn-ghost" id="modal-back" hidden><span data-icon="arrow-left"></span>Back</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn btn-ghost" id="modal-cancel" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="modal-submit">Save</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- Side drawer for a customer's profile. -->
+  <dialog class="drawer" id="drawer" aria-labelledby="drawer-title">
+    <div class="drawer-card">
+      <header class="modal-head">
+        <h2 id="drawer-title">Customer profile</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><span data-icon="x"></span></button>
+      </header>
+      <div class="drawer-body" id="drawer-body"></div>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <script src="/static/app.js?v=1.2.0" defer></script>
+</body>
+</html>

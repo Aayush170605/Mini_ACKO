@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------
+# START THE APP (works even if .venv or the installed packages were deleted)
+# Copy this ONE line into the terminal:
+# ---------------------------------------------------------------
+cd /Users/aayushsharda/DEV/Testing_ACKO_API && python3 -m venv .venv && source .venv/bin/activate && pip install -q -r requirements.txt && uvicorn app.main:app --reload
+
+# Then open in the browser:
+#   http://127.0.0.1:8000        <- the web app
+#   http://127.0.0.1:8000/docs   <- API docs (try every endpoint)
+#
+# Stop the server: press Ctrl+C in the terminal.
+
+
+# ---------------------------------------------------------------
+# SAME THING, ONE STEP AT A TIME
+# ---------------------------------------------------------------
+cd /Users/aayushsharda/DEV/Testing_ACKO_API
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -q -r requirements.txt
+uvicorn app.main:app --reload
+
+
+# ---------------------------------------------------------------
+# PLAY WITH A SEPARATE DEMO DATABASE (your real data is not touched)
+# ---------------------------------------------------------------
+cd /Users/aayushsharda/DEV/Testing_ACKO_API && source .venv/bin/activate && ACKO_DB_PATH=demo.db uvicorn app.main:app --reload
+
+
+# ---------------------------------------------------------------
+# WIPE ALL DATA
+# 1. Stop the server first (Ctrl+C)
+# 2. Delete the database file:
+rm /Users/aayushsharda/DEV/Testing_ACKO_API/acko_mini.db
+# 3. Start the app again: a fresh, empty database is created.
+#
+# To wipe the demo database instead:
+rm /Users/aayushsharda/DEV/Testing_ACKO_API/demo.db
+# ---------------------------------------------------------------

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" fill="none">
+  <!-- Original illustration: buying a policy. -->
+  <rect width="240" height="160" rx="22" fill="#efebff"/>
+  <circle cx="196" cy="36" r="28" fill="#ddd3ff"/>
+  <circle cx="36" cy="130" r="18" fill="#ddd3ff"/>
+  <rect x="66" y="20" width="108" height="122" rx="16" fill="#fff" stroke="#d6cdfb" stroke-width="2"/>
+  <path d="M120 36 L146 46 V70 C146 89 134 101 120 108 C106 101 94 89 94 70 V46 Z" fill="#5b3fd9"/>
+  <path d="M108 72 L117 81 L133 63" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="86" y="118" width="68" height="7" rx="3.5" fill="#e4dcff"/>
+  <rect x="98" y="129" width="44" height="6" rx="3" fill="#efebff"/>
+  <g transform="translate(150 86) rotate(-12)">
+    <rect width="66" height="36" rx="9" fill="#ffd166"/>
+    <circle cx="12" cy="18" r="4" fill="#fff"/>
+    <text x="22" y="25" font-family="system-ui, sans-serif" font-size="18" font-weight="700" fill="#1b1530">₹/yr</text>
+  </g>
+</svg>
