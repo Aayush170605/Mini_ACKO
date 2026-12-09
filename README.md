@@ -9,6 +9,28 @@ plain HTML/CSS/JavaScript frontend (no framework), served by FastAPI itself.
 
 ---
 
+## Quick start: Version 1 on Docker Hub
+
+Version 1 of Mini ACKO is published as a Docker image:
+**[aayushdevelops/mini-acko:version_1](https://hub.docker.com/r/aayushdevelops/mini-acko)**.
+You only need [Docker](https://www.docker.com/products/docker-desktop/). No Python, no cloning.
+
+```bash
+docker pull aayushdevelops/mini-acko:version_1
+```
+```bash
+docker run -d --name mini-acko -p 8000:8000 -v mini-acko-data:/data aayushdevelops/mini-acko:version_1
+```
+
+Then open **http://127.0.0.1:8000** (web app) or **http://127.0.0.1:8000/docs** (API docs).
+Your data is kept in the Docker volume `mini-acko-data`, so it survives restarts.
+Stop it with `docker stop mini-acko`, start it again with `docker start mini-acko`.
+
+> The `version_1` image was built on an Apple Silicon Mac (ARM64). On an Intel/AMD machine,
+> build it yourself from this repository (see "Or build the Docker image yourself" below).
+
+---
+
 ## 1. Run it
 
 ```bash
@@ -34,6 +56,24 @@ To try things without touching your real data, point the server at another file:
 The first start creates `acko_mini.db` in the project root. Stop the server (Ctrl+C), start it
 again, and your data is still there. To wipe everything, stop the server and delete that file
 (`rm acko_mini.db`); a fresh empty one is created on the next start.
+
+### Or build the Docker image yourself
+
+```bash
+docker build -t aayushdevelops/mini-acko:version_1 .
+```
+```bash
+docker run -d --name mini-acko -p 8000:8000 -v mini-acko-data:/data aayushdevelops/mini-acko:version_1
+```
+
+Open http://127.0.0.1:8000 as before. The database lives in the Docker **volume**
+`mini-acko-data` (inside the container: `/data/acko_mini.db`), so it survives
+`docker stop`, `docker rm` and rebuilding the image. It is a separate database from the
+`acko_mini.db` on your Mac.
+
+- Stop / start: `docker stop mini-acko` / `docker start mini-acko`
+- Logs: `docker logs -f mini-acko`
+- Wipe the Docker data: `docker rm -f mini-acko` then `docker volume rm mini-acko-data`
 
 Upgrading from an older version? Just start the server. A small **migration** in
 `database.py` adds any new columns/tables to your existing file and keeps your data.

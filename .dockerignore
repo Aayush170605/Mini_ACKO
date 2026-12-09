@@ -1,0 +1,13 @@
+# Files Docker should NOT send into the build (smaller, faster, no local data in the image).
+.venv/
+__pycache__/
+*.pyc
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.git/
+.github/
+.claude/
+.DS_Store
+running_command.txt

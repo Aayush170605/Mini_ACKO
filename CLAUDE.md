@@ -57,6 +57,8 @@ frontend/
   app.js           # fetch() wrapper, hash router, 5 screens, step-by-step wizards, actions
   img/             # original SVG illustrations (hero, journey steps, success, empty)
 requirements.txt
+Dockerfile         # python:3.14-slim, non-root user, DB in the /data volume (ACKO_DB_PATH)
+.dockerignore      # keeps .venv, *.db, caches and local tooling out of the image
 README.md          # the learning guide: concepts, how to run, curl examples, exercises
 ```
 
@@ -82,6 +84,9 @@ uvicorn app.main:app --reload          # app: http://127.0.0.1:8000  docs: /docs
 ```
 
 Reset all data: stop the server and delete `acko_mini.db`; it is recreated on next start.
+Docker: `docker build -t mini-acko:v1 .` then
+`docker run -d --name mini-acko -p 8000:8000 -v mini-acko-data:/data mini-acko:v1`.
+The container's DB is in the `mini-acko-data` volume; never bake a `.db` file into the image.
 Demo/check without touching real data: `ACKO_DB_PATH=demo.db uvicorn app.main:app --port 8010`
 (`.claude/launch.json` has this as "mini-acko-demo").
 
