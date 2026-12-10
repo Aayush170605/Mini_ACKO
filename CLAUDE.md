@@ -91,7 +91,7 @@ Dockerfile                 # core image: python:3.14-slim, non-root user, DB in 
 docker-compose.yml         # both services, their volumes, and the .env file
 .env.example               # committed template; the real .env is git- and docker-ignored
 .dockerignore              # keeps .venv, *.db, uploads, .env and caches out of images
-README.md                  # the learning guide: concepts, how to run, curl examples, exercises
+README.md                  # public project description: features, architecture, design decisions, how to run, API
 ```
 
 Layering inside each service (keep it this way): **router → service/helpers → database**.
@@ -196,6 +196,9 @@ ALLOWED_ORIGINS=http://127.0.0.1:8010` on port 8011 (`.claude/launch.json` has b
   wizard step. Keep it that way; check new screens at "Extra large" text and in dark mode.
 - After changing `styles.css` or `app.js`, bump the `?v=` number in `index.html`
   (cache busting) and the `version` in `app/main.py`.
+- **README tone:** a concise, factual technical description of the project (what it does,
+  how it is built, design decisions, how to run it). No tutorial/learning tone, no
+  "exercises", and no mentions of hackathons, job descriptions, recruiters or impressing anyone.
 - **No real ACKO branding:** no ACKO logos, ads, photos or copied text. Use original SVGs in
   `frontend/img/` and keep the footer disclaimer (not affiliated with or endorsed by ACKO).
 - **Never run `git commit`, `git push` or anything that changes git history.** The owner
