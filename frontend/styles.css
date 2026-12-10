@@ -418,6 +418,23 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .stepper li.current .s-dot { border-color: var(--amber); background: var(--amber-soft); }
 .stepper li.current { color: var(--amber); }
 
+/* ---------- Claim photos and bills (from the documents service) ---------- */
+.docs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .55rem; }
+.doc {
+  display: flex; align-items: flex-start; gap: .85rem; padding: .8rem .9rem;
+  border: 1px solid var(--border); border-radius: .9rem; background: var(--surface);
+}
+.doc .grow { flex: 1; min-width: 0; }
+.doc-thumb { flex: none; width: 3.5rem; height: 3.5rem; border-radius: .7rem; object-fit: cover; background: var(--gray-soft); }
+.doc-name { font-weight: 700; overflow-wrap: anywhere; }
+.doc-reason { margin-top: .35rem; font-size: .95rem; color: var(--text-2); }
+.doc-warn, .doc-off { display: flex; align-items: flex-start; gap: .45rem; margin-top: .45rem; font-size: .92rem; font-weight: 600; }
+.doc-warn { color: var(--amber); }
+.doc-off { color: var(--text-2); }
+.doc-warn .icon, .doc-off .icon { flex: none; width: 1.1rem; height: 1.1rem; margin-top: .1rem; }
+.doc-side { display: flex; flex-direction: column; align-items: flex-end; gap: .45rem; flex: none; }
+ul.plain { margin: .35rem 0 0; padding-left: 1.1rem; }
+
 /* ---------- Empty / loading ---------- */
 .empty { text-align: center; padding: 2.5rem 1.2rem; }
 .empty img { width: 11rem; height: auto; margin-bottom: .6rem; }
@@ -632,6 +649,8 @@ dialog::backdrop { background: rgba(14, 10, 32, .55); backdrop-filter: blur(3px)
 }
 @media (max-width: 560px) {
   .kv-cards { grid-template-columns: 1fr; }
+  .doc { flex-wrap: wrap; }
+  .doc-side { flex-direction: row; flex-wrap: wrap; align-items: center; width: 100%; }
   .modal-foot { flex-wrap: wrap; }
   .modal-foot .spacer { display: none; }
   .modal-foot .btn { flex: 1 1 auto; }

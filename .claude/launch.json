@@ -6,9 +6,22 @@
       "runtimeExecutable": "env",
       "runtimeArgs": [
         "ACKO_DB_PATH=demo.db",
+        "DOCUMENTS_SERVICE_URL=http://127.0.0.1:8011",
         ".venv/bin/uvicorn", "app.main:app", "--port", "8010"
       ],
       "port": 8010
+    },
+    {
+      "name": "mini-acko-documents-demo",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DOCS_DB_PATH=demo_documents.db",
+        "DOCS_UPLOAD_DIR=demo_uploads",
+        "CORE_API_URL=http://127.0.0.1:8010",
+        "ALLOWED_ORIGINS=http://127.0.0.1:8010",
+        ".venv/bin/uvicorn", "documents_service.main:app", "--port", "8011", "--env-file", ".env"
+      ],
+      "port": 8011
     }
   ]
 }

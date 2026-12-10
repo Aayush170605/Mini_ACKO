@@ -5,6 +5,7 @@
 
      1. Helpers (escaping, formatting, icons, labels)
      2. api(): the one function every HTTP call goes through
+        2b. The documents service: a second backend for claim photos and bills
      3. Display settings (text size, theme)
      4. Data loading and the #hash router
      5. The five pages: Home, Customers, Policies, Claims, How it works
@@ -106,6 +107,8 @@ const ICONS = {
   car: '<path d="M5 17H3v-5l2.2-5.2A2 2 0 0 1 7 5.5h10a2 2 0 0 1 1.8 1.3L21 12v5h-2"/><path d="M3 12h18"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/><path d="M9 17h6"/>',
   bike: '<circle cx="5.5" cy="17" r="3.5"/><circle cx="18.5" cy="17" r="3.5"/><path d="M5.5 17l4-7h5l4 7"/><path d="M9.5 10L8 6H6"/><path d="M14.5 10l1.5-4h2"/>',
   heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/>',
+  paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
 };
 const icon = (name) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.shield}</svg>`;
 const hydrateIcons = (root = document) =>
@@ -139,6 +142,22 @@ const badge = (status) => {
   return `<span class="badge tone-${s.tone}">${esc(s.label)}</span>`;
 };
 
+// The automatic check's result for one uploaded file (ai_status from the documents service).
+// It is about the FILE only; whether the CLAIM is paid is always decided by a person.
+const DOC_STATUS = {
+  PENDING: { label: "Being checked…", tone: "blue" },
+  PASSED: { label: "Looks right", tone: "green" },
+  REJECTED: { label: "Not accepted", tone: "red" },
+  NEEDS_HUMAN: { label: "A person will check", tone: "amber" },
+};
+const docBadge = (status) => {
+  const s = DOC_STATUS[status] || { label: cap(String(status).toLowerCase()), tone: "gray" };
+  return `<span class="badge tone-${s.tone}">${esc(s.label)}</span>`;
+};
+const FILE_LABEL = { jpg: "Photo", png: "Image", webp: "Image", pdf: "PDF" };
+const fmtSize = (bytes) =>
+  bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
 // Each audit-log kind gets an icon and colour in the activity timeline.
 const EVENT_STYLE = {
   CUSTOMER_JOINED: ["user-plus", "primary"], CUSTOMER_UPDATED: ["edit", "gray"],
@@ -171,15 +190,78 @@ async function api(method, path, body) {
   if (res.status === 204) return null; // 204 No Content: success, empty body
   const data = await res.json().catch(() => null);
 
-  if (!res.ok) {
-    const detail = data?.detail;
-    const message = Array.isArray(detail)
-      ? "Some details are missing or not in the right format: " +
-        detail.map((d) => (d.loc || []).slice(1).join(" ") || "request").join(", ")
-      : detail || `Something went wrong (error ${res.status})`;
-    throw new Error(message);
-  }
+  if (!res.ok) throw new Error(errorMessage(data?.detail, res.status));
   return data;
+}
+
+/** Turn a FastAPI error body into one sentence a person can act on. */
+function errorMessage(detail, status) {
+  if (Array.isArray(detail)) {
+    return "Some details are missing or not in the right format: " +
+      detail.map((d) => (d.loc || []).slice(1).join(" ") || "request").join(", ");
+  }
+  return detail || `Something went wrong (error ${status})`;
+}
+
+/* ---------- 2b. The documents service (a second backend) ----------------- */
+
+/*
+ * Claim photos and bills live in a SEPARATE service (documents_service/, port 8001):
+ * a microservice with its own database and files. Core tells us its address (GET /config).
+ * The page comes from core, so calls to the documents service are cross-origin: they only
+ * work because that service allows our origin with CORS. If it is not running, everything
+ * else keeps working and the page simply says files can't be shown right now.
+ */
+let DOCS_URL = null;      // e.g. "http://127.0.0.1:8001"
+let UPLOAD_RULES = null;  // { max_upload_mb, allowed_types, accept }, from GET /upload-rules
+
+const docsApi = (method, path, body) => api(method, `${DOCS_URL}${path}`, body);
+const docFileUrl = (doc) => `${DOCS_URL}${doc.file_url}`;
+
+/** All documents, or null when the documents service can't be reached. */
+async function loadDocuments() {
+  try {
+    if (!DOCS_URL) DOCS_URL = (await api("GET", "/config")).documents_service_url;
+    const [documents, rules] = await Promise.all([docsApi("GET", "/documents"), docsApi("GET", "/upload-rules")]);
+    UPLOAD_RULES = rules;
+    return documents;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Upload ONE file. XMLHttpRequest instead of fetch(), because fetch() can't report upload
+ * progress yet and a progress bar matters for a 20 MB photo on a slow connection.
+ * FormData is sent as multipart/form-data, the format FastAPI's UploadFile reads.
+ */
+function uploadFile(claimId, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${DOCS_URL}/claims/${claimId}/documents`);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100)); };
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300
+      ? resolve(xhr.response)
+      : reject(new Error(errorMessage(xhr.response?.detail, xhr.status))));
+    xhr.onerror = () => reject(new Error("We can't reach the documents service. Please try again later."));
+    xhr.send(form);
+  });
+}
+
+/** Upload files one after another. Never throws: each result has either `doc` or `error`. */
+async function uploadFiles(claimId, files, onProgress = () => {}) {
+  const results = [];
+  for (const [i, file] of files.entries()) {
+    try {
+      results.push({ file, doc: await uploadFile(claimId, file, (pct) => onProgress(i + 1, files.length, pct)) });
+    } catch (err) {
+      results.push({ file, error: err.message });
+    }
+  }
+  return results;
 }
 
 /* ---------- 3. Display settings ------------------------------------------ */
@@ -206,17 +288,31 @@ let DATA = null; // the latest loadData() result
 
 /** Load what the pages need in parallel and index it for quick lookups. */
 async function loadData() {
-  const [customers, policies, claims, stats, activity] = await Promise.all([
+  // The documents service is optional: loadDocuments() never throws, it returns null.
+  const [customers, policies, claims, stats, activity, documents] = await Promise.all([
     api("GET", "/customers?limit=1000"),
     api("GET", "/policies"),
     api("GET", "/claims"),
     api("GET", "/stats"),
     api("GET", "/activity?limit=8"),
+    loadDocuments(),
   ]);
   const customerById = new Map(customers.map((c) => [c.id, c]));
   const policyById = new Map(policies.map((p) => [p.id, p]));
   const ownerOfPolicy = (policyId) => customerById.get(policyById.get(policyId)?.customer_id);
-  return { customers, policies, claims, stats, activity, customerById, policyById, ownerOfPolicy };
+  const data = { customers, policies, claims, stats, activity, customerById, policyById, ownerOfPolicy };
+  setDocuments(data, documents);
+  return data;
+}
+
+/** Store documents (null = service down) and group them by claim, oldest first. */
+function setDocuments(data, documents) {
+  data.documents = documents;
+  data.docsByClaim = new Map();
+  for (const doc of [...(documents || [])].sort((a, b) => a.id - b.id)) {
+    if (!data.docsByClaim.has(doc.claim_id)) data.docsByClaim.set(doc.claim_id, []);
+    data.docsByClaim.get(doc.claim_id).push(doc);
+  }
 }
 
 // Filters survive re-renders (after renewing you stay on the same filter).
@@ -277,6 +373,7 @@ async function refresh() {
     DATA = await loadData();
     ROUTES[currentRouteName()].render(DATA);
     hydrateIcons(view);
+    watchPendingDocs();
   } catch (err) {
     view.innerHTML = `<div class="card">${emptyState({
       title: "We couldn't load your information", text: err.message,
@@ -339,9 +436,10 @@ function renderHome(d) {
   const attention = [
     ...pending.map((c) => {
       const owner = d.ownerOfPolicy(c.policy_id);
+      const toLookAt = (d.docsByClaim.get(c.id) || []).filter((doc) => doc.ai_status === "NEEDS_HUMAN").length;
       return `<li><span class="tile-icon tone-amber">${icon("clock")}</span>
         <div class="grow"><div class="title">${money(c.amount)} claim from ${esc(owner?.name || "a customer")}</div>
-          <div class="sub">${esc(c.reason)} · filed ${timeAgo(c.created_at)}</div></div>
+          <div class="sub">${esc(c.reason)} · filed ${timeAgo(c.created_at)}${toLookAt ? ` · ${plural(toLookAt, "file")} to look at` : ""}</div></div>
         <button class="btn btn-ghost btn-sm" data-action="goto" data-href="#/claims" data-filter="FILED">Review</button></li>`;
     }),
     ...due.map((p) => {
@@ -602,6 +700,63 @@ function claimStepper(c) {
   </ol>`;
 }
 
+/* One uploaded file: preview, name, the automatic check's verdict and why, warnings. */
+function docItem(doc) {
+  const url = esc(docFileUrl(doc));
+  const preview = doc.file_type === "pdf"
+    ? `<span class="doc-thumb tile-icon tone-gray">${icon("file")}</span>`
+    : `<img class="doc-thumb" src="${url}" alt="" loading="lazy">`;
+  // "Check again" only where a re-run can change the result: the AI never answered
+  // (rate limit, outage, no key: ai_model is empty), or a check got stuck (e.g. a restart).
+  // If the AI did answer "unsure", asking again gives the same answer: a person decides.
+  const stuck = doc.ai_status === "PENDING" && Date.now() - parseDate(doc.created_at) > 120_000;
+  const canRecheck = (doc.ai_status === "NEEDS_HUMAN" && !doc.ai_model) || stuck;
+  return `<li class="doc">
+    ${preview}
+    <div class="grow">
+      <div class="doc-name">${esc(doc.original_name)}</div>
+      <div class="item-sub">${esc(FILE_LABEL[doc.file_type] || doc.file_type)} · ${fmtSize(doc.size_bytes)}${doc.ai_document_type ? ` · ${esc(doc.ai_document_type)}` : ""}</div>
+      ${doc.ai_reason ? `<p class="doc-reason">${esc(doc.ai_reason)}</p>` : ""}
+      ${doc.same_file_in_claims.length ? `<p class="doc-warn">${icon("alert")}<span>The same file was also sent for claim ${doc.same_file_in_claims.map((id) => `#${id}`).join(", ")}.</span></p>` : ""}
+    </div>
+    <div class="doc-side">
+      ${docBadge(doc.ai_status)}
+      <a class="btn btn-ghost btn-sm" href="${url}" target="_blank" rel="noopener">${icon("eye")}Open<span class="sr-only"> ${esc(doc.original_name)} (opens in a new tab)</span></a>
+      ${canRecheck ? `<button type="button" class="btn btn-ghost btn-sm" data-action="recheck-doc" data-id="${doc.id}">${icon("renew")}Check again</button>` : ""}
+    </div>
+  </li>`;
+}
+
+/** The files of one claim, or a plain message when there are none or the service is down. */
+function claimDocsHtml(d, claimId) {
+  if (d.documents === null) {
+    return `<p class="doc-off">${icon("alert")}<span>Photos and bills can't be shown right now (the documents service is not running).</span></p>`;
+  }
+  const docs = d.docsByClaim.get(claimId) || [];
+  return docs.length ? `<ul class="docs">${docs.map(docItem).join("")}</ul>` : `<p class="item-sub">No photos or bills yet.</p>`;
+}
+
+/**
+ * Polling: the automatic check runs in the background on the server, so after an upload we
+ * ask again every 3 seconds while any file is still "Being checked…". Only the file lists
+ * ([data-claim-docs]) are redrawn, so a search box you are typing in is left alone.
+ */
+let docsPollTimer = null;
+function watchPendingDocs(round = 0) {
+  clearTimeout(docsPollTimer);
+  const pending = (DATA?.documents || []).some((doc) => doc.ai_status === "PENDING");
+  if (!pending || round >= 40) return; // give up after ~2 minutes; "Check again" is there
+  docsPollTimer = setTimeout(async () => {
+    const documents = await loadDocuments();
+    if (!DATA || documents === null) return;
+    setDocuments(DATA, documents);
+    document.querySelectorAll("[data-claim-docs]").forEach((el) => {
+      el.innerHTML = claimDocsHtml(DATA, Number(el.dataset.claimDocs));
+    });
+    watchPendingDocs(round + 1);
+  }, 3000);
+}
+
 function renderClaims(d) {
   if (!d.claims.length) {
     view.innerHTML = `<div class="card">${emptyState({
@@ -664,10 +819,13 @@ function renderClaims(d) {
         <div class="item-note">${claimStepper(c)}
           ${c.decision_note ? `<p class="note ${c.status === "REJECTED" ? "red" : "green"}" style="margin-top:.9rem"><strong>Note:</strong> ${esc(c.decision_note)}</p>` : ""}
           ${c.decided_at ? `<p class="item-sub" style="margin-top:.5rem">Decided on ${fmtDate(c.decided_at)}</p>` : ""}
+          <h4 class="section-title">Photos and bills</h4>
+          <div data-claim-docs="${c.id}">${claimDocsHtml(d, c.id)}</div>
         </div>
         ${c.status === "FILED" ? `<div class="item-actions">
           <button class="btn btn-success btn-sm" data-action="approve-claim" data-id="${c.id}">${icon("check")}Approve</button>
           <button class="btn btn-ghost btn-sm" data-action="reject-claim" data-id="${c.id}">${icon("x")}Reject</button>
+          ${d.documents !== null ? `<button class="btn btn-ghost btn-sm" data-action="add-docs" data-id="${c.id}">${icon("paperclip")}Add photos or bills</button>` : ""}
           <span class="spacer"></span>
           ${owner ? `<button class="btn btn-ghost btn-sm" data-action="view-customer" data-id="${owner.id}">${icon("eye")}View customer</button>` : ""}
         </div>` : ""}
@@ -704,8 +862,8 @@ function renderHelp() {
       ], "goto-renewals", "See renewals")}
       ${journey("step-claim", "3. Make a claim", [
         "Choose the policy and say what happened.",
-        "Enter how much it cost.",
-        "Follow each step until the claim is approved or rejected.",
+        "Enter how much it cost and add photos or bills.",
+        "A quick automatic check looks at each file. A person makes the final decision.",
       ], "file-claim", "File a claim")}
     </section>
 
@@ -714,6 +872,8 @@ function renderHelp() {
       ${faq("How is the price worked out?", "The price depends on the type of insurance and the amount of cover. The server works it out and you see it before you confirm. Nothing is charged until you press Buy.")}
       ${faq("What happens if I renew early?", "Your extra year starts from the day your current cover ends, so you never lose days you have already paid for. If the policy has already ended, the new year starts today.")}
       ${faq("What does “Waiting for decision” mean?", "The claim has been received and is being checked. When it is approved or rejected you will see a note explaining why.")}
+      ${faq("What happens to my photos and bills?", "Each file gets a quick automatic check: is it readable, and does it fit this claim? A file that clearly doesn't (for example a holiday photo) is marked “Not accepted” with the reason, and you can send a better one. Your claim is never rejected by the automatic check: a person always looks at the claim and makes the decision.")}
+      ${faq("Which files can I send?", `Photos (JPG, PNG or WebP) and PDF files${UPLOAD_RULES ? `, up to ${UPLOAD_RULES.max_upload_mb} MB each` : ""}. Please send only made-up sample documents here: this is a demo, and files are checked by an outside AI service.`)}
       ${faq("Can I make the text bigger?", "Yes. Use the <strong>Text size</strong> buttons in the menu on the left: A, a larger A, or the largest A. You can also switch between light and dark colours. Your choice is remembered on this device.")}
       ${faq("Is this real insurance?", "No. Mini ACKO is a learning project that shows how an insurance app works behind the scenes. It is not connected to ACKO and no real policies or payments are made.")}
     </div></div>
@@ -723,6 +883,8 @@ function renderHelp() {
       <div class="card card-body"><h3>Backend</h3><p class="muted" style="margin-top:.4rem">FastAPI with routers, dependency injection and response models. Every button on this site calls an endpoint such as <code>POST /policies</code> or <code>POST /claims/{id}/decision</code>.</p></div>
       <div class="card card-body"><h3>Database</h3><p class="muted" style="margin-top:.4rem">SQLite in a file on disk. Foreign keys, a UNIQUE email, transactions, a small migration and an audit log in the <code>events</code> table.</p></div>
       <div class="card card-body"><h3>Frontend</h3><p class="muted" style="margin-top:.4rem">Plain HTML, CSS and JavaScript, served by FastAPI. No framework and no build step: <code>fetch()</code>, a hash router and native <code>&lt;dialog&gt;</code>.</p></div>
+      <div class="card card-body"><h3>Documents service</h3><p class="muted" style="margin-top:.4rem">A second, separate service (a microservice) with its own database and files. It checks file types by their first bytes, limits size, and asks an AI model for a first opinion in the background. It talks to the main service over HTTP only.</p>
+        ${DOCS_URL ? `<a class="btn btn-ghost btn-sm" style="margin-top:.8rem" href="${esc(DOCS_URL)}/docs" target="_blank" rel="noopener">${icon("code")}Its API docs</a>` : ""}</div>
     </section>`;
 }
 
@@ -1114,7 +1276,7 @@ function openBuyPolicy(presetCustomerId) {
   });
 }
 
-/* CLAIM: three steps (which policy, what happened, confirm) then a "done" screen. */
+/* CLAIM: four steps (which policy, what happened, photos and bills, confirm) then "done". */
 function openFileClaim(presetPolicyId, presetCustomerId) {
   let eligible = DATA.policies.filter((p) => p.effective_status === "ACTIVE");
   if (presetCustomerId) eligible = eligible.filter((p) => p.customer_id === presetCustomerId);
@@ -1126,7 +1288,7 @@ function openFileClaim(presetPolicyId, presetCustomerId) {
 
   openFlow({
     title: "File a claim",
-    state: { policyId: eligible.some((p) => p.id === presetPolicyId) ? presetPolicyId : eligible[0].id, amount: "", reason: "" },
+    state: { policyId: eligible.some((p) => p.id === presetPolicyId) ? presetPolicyId : eligible[0].id, amount: "", reason: "", files: [] },
     submitLabel: "File the claim",
     steps: [
       {
@@ -1169,6 +1331,14 @@ function openFileClaim(presetPolicyId, presetCustomerId) {
         save: (v, s) => { s.reason = v.reason.trim(); s.amount = v.amount; },
       },
       {
+        title: "Add photos or bills",
+        render: () => (DATA.documents !== null && UPLOAD_RULES
+          ? `<p class="confirm-text">Photos of the damage, a repair bill or a hospital bill help a person decide faster. <span class="hint">(optional)</span></p>
+             ${filePickerHtml()}`
+          : `<div class="callout warn">${icon("alert")}<div>Files can't be added right now. You can still file the claim, and add photos or bills later from the Claims page.</div></div>`),
+        onShow: (body, s) => bindFilePicker(body, s),
+      },
+      {
         title: "Check and file",
         render: (s) => {
           const p = DATA.policyById.get(s.policyId);
@@ -1176,21 +1346,127 @@ function openFileClaim(presetPolicyId, presetCustomerId) {
               <dt>Policy</dt><dd>${esc(policyLabel(p))}</dd>
               <dt>Customer</dt><dd>${esc(DATA.customerById.get(p.customer_id)?.name)}</dd>
               <dt>What happened</dt><dd>${esc(s.reason || "—")}</dd>
+              <dt>Photos and bills</dt><dd>${s.files.length ? plural(s.files.length, "file") : "None"}</dd>
               <dt>Amount</dt><dd class="total">${money(s.amount)}</dd>
             </dl>
             <div class="callout">${icon("info")}<div>After filing, you can follow the claim step by step on the Claims page.</div></div>`;
         },
       },
     ],
-    finish: (s) => api("POST", "/claims", { policy_id: s.policyId, amount: Number(s.amount), reason: s.reason }),
-    done: (c) => `<div class="success">
+    // Two services, in order: core creates the claim, then the documents service gets its
+    // files. If the files fail, the claim still exists, so we never throw after step one.
+    finish: async (s) => {
+      const claim = await api("POST", "/claims", { policy_id: s.policyId, amount: Number(s.amount), reason: s.reason });
+      const uploads = await uploadFiles(claim.id, s.files, showUploadProgress);
+      return { claim, uploads };
+    },
+    done: ({ claim: c, uploads }) => `<div class="success">
         <img src="/static/img/success.svg" alt="">
         <h3>Claim #${c.id} is filed</h3>
         <p>${money(c.amount)} for “${esc(c.reason)}”. It is now waiting for a decision.</p>
         <div style="margin-top:1.2rem">${claimStepper(c)}</div>
-        <button type="button" class="btn btn-ghost" data-action="goto" data-href="#/claims" data-filter="FILED">${icon("eye")}Follow it on the Claims page</button>
-      </div>`,
+      </div>
+      ${uploads.length ? uploadReportHtml(c.id, uploads) : ""}
+      <div class="success"><button type="button" class="btn btn-ghost" data-action="goto" data-href="#/claims" data-filter="FILED">${icon("eye")}Follow it on the Claims page</button></div>`,
   });
+}
+
+/* ADD FILES to an existing claim: one step, then a report of what was sent. */
+function openAddDocuments(claimId) {
+  if (DATA.documents === null || !UPLOAD_RULES) {
+    toast("Files can't be added right now: the documents service is not running.", "error");
+    return;
+  }
+  openFlow({
+    title: `Add photos or bills to claim #${claimId}`,
+    state: { files: [] },
+    submitLabel: "Send files",
+    steps: [{ render: () => filePickerHtml(), onShow: (body, s) => bindFilePicker(body, s) }],
+    finish: (s) => uploadFiles(claimId, s.files, showUploadProgress),
+    done: (uploads) => {
+      const sent = uploads.filter((u) => u.doc).length;
+      return `<div class="success">
+          <img src="/static/img/success.svg" alt="">
+          <h3>${sent ? `${plural(sent, "file")} sent` : "No files were sent"}</h3>
+          <p>${sent ? "Each file gets a quick automatic check. A person still makes the final decision on the claim." : "Choose a photo or bill to send one."}</p>
+        </div>
+        ${uploads.length ? uploadReportHtml(claimId, uploads) : ""}`;
+    },
+  });
+}
+
+/* The file picker used in both flows. A hidden <input type="file"> opened by a big button. */
+function filePickerHtml() {
+  return `<input type="file" id="f-files" multiple accept="${esc(UPLOAD_RULES.accept)}" hidden>
+    <button type="button" class="btn btn-ghost btn-lg" id="pick-files">${icon("paperclip")}Choose photos or bills</button>
+    <p class="hint" style="margin-top:.5rem">Photos (JPG, PNG, WebP) or PDF files, up to ${UPLOAD_RULES.max_upload_mb} MB each.</p>
+    <p class="doc-warn" id="pick-error" hidden></p>
+    <ul class="docs" id="picked-files" style="margin-top:.8rem"></ul>`;
+}
+
+function bindFilePicker(body, s) {
+  const input = body.querySelector("#f-files");
+  if (!input) return; // the documents service is down: nothing to bind
+  const list = body.querySelector("#picked-files");
+  const errorBox = body.querySelector("#pick-error");
+  const maxBytes = UPLOAD_RULES.max_upload_mb * 1048576;
+  let previewUrls = [];
+
+  const draw = () => {
+    previewUrls.forEach(URL.revokeObjectURL); // free the memory of old previews
+    previewUrls = s.files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : null));
+    list.innerHTML = s.files.map((f, i) => `<li class="doc">
+        ${previewUrls[i] ? `<img class="doc-thumb" src="${previewUrls[i]}" alt="">` : `<span class="doc-thumb tile-icon tone-gray">${icon("file")}</span>`}
+        <div class="grow"><div class="doc-name">${esc(f.name)}</div><div class="item-sub">${fmtSize(f.size)}</div></div>
+        <button type="button" class="btn btn-ghost btn-sm" data-remove="${i}">${icon("x")}Remove<span class="sr-only"> ${esc(f.name)}</span></button>
+      </li>`).join("");
+  };
+
+  body.querySelector("#pick-files").addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
+    // Size is checked here only so nobody waits for an upload that will fail.
+    // The documents service checks again; that check is the one that counts.
+    const tooBig = [...input.files].filter((f) => f.size > maxBytes);
+    s.files.push(...[...input.files].filter((f) => f.size <= maxBytes));
+    errorBox.hidden = !tooBig.length;
+    errorBox.innerHTML = tooBig.length
+      ? `${icon("alert")}<span>${esc(tooBig.map((f) => f.name).join(", "))}: bigger than ${UPLOAD_RULES.max_upload_mb} MB, so not added.</span>`
+      : "";
+    input.value = ""; // lets you pick the same file again after removing it
+    draw();
+  });
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-remove]");
+    if (!b) return;
+    s.files.splice(Number(b.dataset.remove), 1);
+    draw();
+  });
+  draw();
+}
+
+// A preview that can't be drawn (e.g. a text file named ".jpg") becomes a plain file icon
+// instead of a broken-image symbol. "error" events don't bubble, so listen in the capture phase.
+document.addEventListener("error", (e) => {
+  if (!(e.target instanceof HTMLImageElement) || !e.target.classList.contains("doc-thumb")) return;
+  const fallback = document.createElement("span");
+  fallback.className = "doc-thumb tile-icon tone-gray";
+  fallback.innerHTML = icon("file");
+  e.target.replaceWith(fallback);
+}, true);
+
+/* While files upload, the submit button shows which file and how far along it is. */
+function showUploadProgress(n, total, pct) {
+  btnSubmit.textContent = total > 1 ? `Sending file ${n} of ${total}… ${pct}%` : `Sending file… ${pct}%`;
+}
+
+/* After uploading: files that failed (with the reason), then the live list of sent files. */
+function uploadReportHtml(claimId, uploads) {
+  const failed = uploads.filter((u) => u.error);
+  const sent = uploads.filter((u) => u.doc).map((u) => u.doc);
+  return `${failed.length ? `<div class="callout warn">${icon("alert")}<div><strong>${plural(failed.length, "file was", "files were")} not sent:</strong>
+        <ul class="plain">${failed.map((u) => `<li>${esc(u.file.name)}: ${esc(u.error)}</li>`).join("")}</ul></div></div>` : ""}
+    ${sent.length ? `<h4 class="section-title">Automatic check</h4>
+      <div data-claim-docs="${claimId}"><ul class="docs">${sent.map(docItem).join("")}</ul></div>` : ""}`;
 }
 
 function renewPolicy(p) {
@@ -1230,9 +1506,16 @@ function cancelPolicy(p) {
   });
 }
 
+/*
+ * HUMAN IN THE LOOP: this is where a person decides the claim. The automatic check only
+ * said whether each FILE looked relevant; the reviewer sees those verdicts and the files
+ * themselves, and makes the call.
+ */
 function decideClaim(id, approve) {
   const c = DATA.claims.find((x) => x.id === id);
   const owner = DATA.ownerOfPolicy(c.policy_id);
+  const docs = DATA.docsByClaim.get(id) || [];
+  const noUsableFile = DATA.documents !== null && !docs.some((doc) => doc.ai_status === "PASSED" || doc.ai_status === "NEEDS_HUMAN");
   openFlow({
     title: approve ? `Approve claim #${id}?` : `Reject claim #${id}?`,
     tone: approve ? "success" : "danger",
@@ -1241,6 +1524,10 @@ function decideClaim(id, approve) {
     steps: [{
       render: () => `
         <p class="confirm-text">${money(c.amount)} for <strong>${esc(owner?.name || "the customer")}</strong>: “${esc(c.reason)}”.</p>
+        <h4 class="section-title">Photos and bills</h4>
+        <div data-claim-docs="${id}">${claimDocsHtml(DATA, id)}</div>
+        ${approve && noUsableFile ? `<div class="callout warn">${icon("alert")}<div>No photo or bill for this claim has passed the automatic check. You can still approve it if you are sure.</div></div>` : ""}
+        <div class="callout">${icon("info")}<div>The automatic check only says whether a file looks relevant and readable. <strong>You</strong> decide whether the claim is genuine.</div></div>
         <div class="field" style="margin-top:1.1rem"><label for="f-note">${approve ? "Message for the customer" : "Why is it being rejected?"} <span class="hint">(${approve ? "optional" : "the customer will see this"})</span></label>
           <textarea id="f-note" name="note" placeholder="${approve ? "For example: Approved. The money will be paid within 2 days." : "For example: Wear and tear is not covered by this policy."}"></textarea></div>`,
       save: (v, s) => { s.note = v.note.trim() || null; },
@@ -1307,7 +1594,25 @@ const ACTIONS = {
   "file-claim": (id, el) => openFileClaim(id, Number(el.dataset.customer) || undefined),
   "approve-claim": (id) => decideClaim(id, true),
   "reject-claim": (id) => decideClaim(id, false),
+  "add-docs": (id) => openAddDocuments(id),
+  "recheck-doc": (id) => recheckDocument(id),
 };
+
+/* Ask the documents service to run the automatic check again (202 Accepted), then poll. */
+async function recheckDocument(id) {
+  try {
+    await docsApi("POST", `/documents/${id}/recheck`);
+    toast("Checking the file again. This takes a few seconds.");
+    const documents = await loadDocuments();
+    if (documents !== null) setDocuments(DATA, documents);
+    document.querySelectorAll("[data-claim-docs]").forEach((el) => {
+      el.innerHTML = claimDocsHtml(DATA, Number(el.dataset.claimDocs));
+    });
+    watchPendingDocs();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+}
 
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]");
@@ -1341,7 +1646,7 @@ $("#menu-btn").addEventListener("click", () => {
 $("#scrim").addEventListener("click", closeMenu);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); });
 
-/* Connection check: GET /health every 30 seconds */
+/* Connection check: GET /health of BOTH services every 30 seconds */
 async function checkHealth() {
   const el = $("#health");
   try {
@@ -1351,6 +1656,17 @@ async function checkHealth() {
   } catch {
     el.className = "health down";
     el.querySelector(".health-text").textContent = "Can't reach the server";
+  }
+
+  const docsEl = $("#health-docs");
+  try {
+    if (!DOCS_URL) DOCS_URL = (await api("GET", "/config")).documents_service_url;
+    const h = await docsApi("GET", "/health");
+    docsEl.className = "health ok";
+    docsEl.querySelector(".health-text").textContent = h.ai_check === "on" ? "File checks: on" : "Files: on · AI check off";
+  } catch {
+    docsEl.className = "health down";
+    docsEl.querySelector(".health-text").textContent = "File service not running";
   }
 }
 

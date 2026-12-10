@@ -9,8 +9,11 @@ Concepts shown:
 - Auto-generated API docs: FastAPI builds an OpenAPI spec from your code. Open /docs.
 - Serving a frontend: the same server hands out the HTML/CSS/JS in frontend/. Because the
   page and the API share one origin (host + port), the browser needs no CORS setup.
+- Service discovery (the simple version): GET /config tells the page where the documents
+  service lives. Core only hands out the URL; it never calls that service itself.
 """
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -36,7 +39,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Mini ACKO API",
     description="A tiny insurance backend for learning: buy, renew and claim.",
-    version="1.2.0",
+    version="1.3.1",
     lifespan=lifespan,
 )
 
@@ -51,6 +54,17 @@ def health_check():
     """A health check: load balancers and monitoring hit an endpoint like this to see if
     the service is alive."""
     return {"status": "ok", "service": "mini-acko"}
+
+
+# The documents service's address AS THE BROWSER SEES IT (in Docker Compose the services
+# reach each other by name, but your browser still uses localhost ports).
+DOCUMENTS_SERVICE_URL = os.environ.get("DOCUMENTS_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
+
+
+@app.get("/config", tags=["Health"])
+def frontend_config():
+    """Settings the web page needs: where to upload claim files."""
+    return {"documents_service_url": DOCUMENTS_SERVICE_URL}
 
 
 # --- Frontend ---------------------------------------------------------------------------

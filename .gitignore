@@ -4,3 +4,12 @@ __pycache__/
 acko_mini.db
 demo.db
 running_command.txt
+
+# Documents service data (never commit uploaded files or their database)
+documents.db
+demo_documents.db
+uploads/
+demo_uploads/
+
+# Secrets: the real API key lives only here. .env.example (no values) IS committed.
+.env

@@ -7,6 +7,21 @@ and **claim** on it.
 **Stack:** Python · FastAPI · SQLite (file on disk, `acko_mini.db`) · raw SQL via `sqlite3` ·
 plain HTML/CSS/JavaScript frontend (no framework), served by FastAPI itself.
 
+**Since v1.3 it is two microservices:** the **core** service (customers, policies, claims, the
+web app) and a separate **documents** service that accepts claim photos and bills, checks
+each file with an AI model (Groq), and leaves the final decision to a person.
+
+```
+ Browser (one web app, served by core)
+   │                              │  uploads + file lists (CORS)
+   ▼                              ▼
+ Core service  :8000            Documents service  :8001
+ app/ + frontend/               documents_service/
+ customers, policies, claims    upload → type & size check → save → AI first check
+ acko_mini.db       ◄── HTTP ── documents.db + uploads/   ──►  Groq API (vision model)
+                   "does claim 7 exist?"
+```
+
 ---
 
 ## Quick start: Version 1 on Docker Hub
@@ -40,15 +55,30 @@ python3 -m venv .venv
 source .venv/bin/activate
 ```
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt -r documents_service/requirements.txt
+```
+
+For the AI check, copy `.env.example` to `.env` and put your free Groq key in it
+(console.groq.com → API Keys). Without a key everything still works; every file simply goes
+to a person.
+
+```bash
+cp .env.example .env
+```
+
+Start the two services in **two terminals** (both with the venv activated):
+
+```bash
+uvicorn app.main:app --reload --port 8000
 ```
 ```bash
-uvicorn app.main:app --reload
+uvicorn documents_service.main:app --reload --port 8001 --env-file .env
 ```
 
 Open **http://127.0.0.1:8000** for the web app (home, customers, policies, claims, help).
-Open **http://127.0.0.1:8000/docs** for the API docs. That page is generated from your code;
-you can call every endpoint from the browser with "Try it out".
+Open **http://127.0.0.1:8000/docs** and **http://127.0.0.1:8001/docs** for the API docs of each
+service. Those pages are generated from your code; you can call every endpoint from the browser
+with "Try it out". The sidebar shows two lights: one per service.
 
 To try things without touching your real data, point the server at another file:
 `ACKO_DB_PATH=demo.db uvicorn app.main:app --reload`
@@ -78,6 +108,21 @@ Open http://127.0.0.1:8000 as before. The database lives in the Docker **volume*
 Upgrading from an older version? Just start the server. A small **migration** in
 `database.py` adds any new columns/tables to your existing file and keeps your data.
 
+### Run both services with Docker Compose
+
+```bash
+docker compose up --build
+```
+
+That builds two images (`mini-acko-core`, `mini-acko-documents`), starts core first, then the
+documents service once core is healthy. Open http://127.0.0.1:8000 as usual.
+Your Groq key is read from `.env` when the containers start; it is never copied into an image.
+
+- Stop: `docker compose down` (data is kept in the volumes `mini-acko_core-data` and
+  `mini-acko_documents-data`)
+- Logs: `docker compose logs -f documents`
+- Wipe all Compose data: `docker compose down -v`
+
 ---
 
 ## What the web app does
@@ -96,6 +141,10 @@ Built to be easy for everyone, including older users:
   (renewals due, claims waiting), a recent-activity timeline and simple charts.
 - **Policy certificate** you can print (demo only), renewal reminders, expired-policy
   detection, search and filters, a customer drawer with their full history.
+- **Photos and bills on claims:** a wizard step to add files (with previews and an upload
+  progress bar), a quick automatic check on each file ("Looks right", "Not accepted" with the
+  reason, or "A person will check"), a warning when the same file was used on another claim,
+  and the reviewer sees all of it before approving or rejecting.
 - **Original illustrations** in `frontend/img/` (SVG, drawn for this project).
 
 > Mini ACKO is a learning project. It is not affiliated with or endorsed by ACKO, does not
@@ -118,6 +167,14 @@ Built to be easy for everyone, including older users:
 | 9 | `app/routers/dashboard.py` | `GROUP BY` statistics and the audit log (`events` table) |
 | 10 | `frontend/app.js` | How a browser client calls your API: `fetch()`, JSON, error handling, status codes |
 | 11 | `frontend/index.html`, `styles.css` | The page shell and the look (no build step, no framework) |
+| 12 | `documents_service/main.py` | A second service: CORS, middleware, an early 413 |
+| 13 | `documents_service/config.py` | All settings from env vars; secrets never in code |
+| 14 | `documents_service/storage.py` | Magic bytes, allow-list, chunked save, sha256, path traversal safety |
+| 15 | `documents_service/core_client.py` | Calling another service over HTTP: timeouts, 404 vs 503 |
+| 16 | `documents_service/try_groq.py` | **Start here for the AI part:** a runnable, step-by-step Groq call (text, then image + JSON) |
+| 16b | `documents_service/ai_check.py` | AI as a first filter: prompt, JSON output, scanned PDFs, fail-safe, prompt injection |
+| 17 | `documents_service/routers/documents.py` | Uploads, background tasks, polling, 202 Accepted |
+| 18 | `docker-compose.yml` | Running several services together, service names as host names |
 
 How a request flows:
 
@@ -165,6 +222,37 @@ Every policy in a response also carries three **computed fields** that are not s
 database: `effective_status` (an ACTIVE policy past its end date shows as `EXPIRED`),
 `days_left` and `renewal_due` (true within 30 days of the end date).
 
+Core also has `GET /config`, which tells the web page where the documents service lives.
+
+### Documents service (port 8001)
+
+| Method | Path | What it does | Success code |
+|--------|------|--------------|--------------|
+| GET    | `/health` | Health check, says whether the AI check is on | 200 |
+| GET    | `/upload-rules` | Max size and allowed types (the UI reads these) | 200 |
+| POST   | `/claims/{id}/documents` | **Upload** one file (multipart, field `file`). Asks core whether the claim exists. The AI check starts in the background | 201 |
+| GET    | `/claims/{id}/documents` | The files of one claim | 200 |
+| GET    | `/documents?ai_status=NEEDS_HUMAN` | All files, newest first, optional filter | 200 |
+| GET    | `/documents/{id}` | One file's details and AI verdict | 200 |
+| GET    | `/documents/{id}/file` | The file itself (with *our* detected type and `nosniff`) | 200 |
+| POST   | `/documents/{id}/recheck` | Run the AI check again | 202 |
+
+Errors you can trigger: **413** file too big (default limit 25 MB, `MAX_UPLOAD_MB`), **415**
+not a JPG/PNG/WebP/PDF (checked by the file's first bytes, so renaming `notes.txt` to
+`bill.jpg` doesn't work), **404** no such claim, **503** core is not running.
+
+`ai_status` is one of:
+
+| Value | Meaning | Shown as |
+|-------|---------|----------|
+| `PENDING` | Saved, the AI check is running | Being checked… |
+| `PASSED` | The AI thinks it's a relevant, readable document for this claim | Looks right |
+| `REJECTED` | Clearly unrelated or unreadable, with a reason. The customer can send another file | Not accepted |
+| `NEEDS_HUMAN` | Unsure, a scanned PDF, rate limit, outage or no API key: a person looks | A person will check |
+
+The AI only ever judges a **file**. It never approves or rejects a **claim**: that is always
+a person, with `POST /claims/{id}/decision` on core (human in the loop).
+
 ---
 
 ## 4. Try a full journey with curl
@@ -178,6 +266,19 @@ curl -X POST http://127.0.0.1:8000/policies -H "Content-Type: application/json" 
 ```bash
 curl -X POST http://127.0.0.1:8000/claims -H "Content-Type: application/json" -d '{"policy_id": 1, "amount": 25000, "reason": "Rear bumper damage"}'
 ```
+Attach a photo or bill to the claim (any JPG/PNG/WebP/PDF on your machine; use made-up
+documents only, since files are sent to Groq):
+
+```bash
+curl -X POST http://127.0.0.1:8001/claims/1/documents -F "file=@/path/to/garage_bill.jpg"
+```
+```bash
+curl http://127.0.0.1:8001/claims/1/documents
+```
+
+The first answer says `"ai_status": "PENDING"`; a few seconds later the second one shows the
+verdict and the reason. Then a person decides:
+
 ```bash
 curl -X POST http://127.0.0.1:8000/claims/1/decision -H "Content-Type: application/json" -d '{"approve": true, "note": "Garage bill checked"}'
 ```
@@ -245,6 +346,24 @@ sqlite3 acko_mini.db "SELECT * FROM policies;"
 | Shared helpers | `routers/helpers.py` | One place for "get or 404" so every router behaves the same |
 | Cache busting | `?v=1.2.0` in `index.html` | Force browsers to download the new CSS/JS after a change |
 | Accessibility | `styles.css`, `index.html` | rem sizes scale with the text-size switch; labels for screen readers |
+| Microservices | `app/` vs `documents_service/` | Separate processes, ports, databases; they talk only over HTTP |
+| Database per service | `documents_service/database.py` | No shared tables; `claim_id` has no FOREIGN KEY across services |
+| Service-to-service call | `core_client.py` | Ask core over HTTP, with a timeout; 404 vs 503 |
+| CORS | `CORSMiddleware` in `documents_service/main.py` | A page from :8000 may call :8001 only if :8001 allows that origin |
+| Multipart upload | `upload_document`, `uploadFile()` in `app.js` | Files travel as `multipart/form-data`; FastAPI reads them as `UploadFile` |
+| Magic bytes | `detect_file_type` | Decide a file's type by its first bytes, never by its name |
+| Streaming + size limit | `save_upload` | Read 1 MB at a time and count the bytes actually received → 413 |
+| Path traversal | `save_upload` | Never use the uploaded name as a path; store under a UUID |
+| Content hashing | `sha256` column | Same bytes → same hash → "this file was also used on claim #1" |
+| Background tasks | `BackgroundTasks` in `upload_document` | Answer 201 now, do slow work (the AI call) after the response |
+| Polling | `watchPendingDocs()` in `app.js` | The page asks again every 3 s until the background work is done |
+| 202 Accepted | `recheck_document` | "Accepted, it will finish later" |
+| Human in the loop | `ai_check.py`, `decideClaim()` | The AI filters files; a person decides claims |
+| Fail safe | `check_document` | Any AI error → NEEDS_HUMAN, never an automatic rejection |
+| Rate limits / retries | `ask_groq` | Free plan limits; the SDK waits for `retry-after` and tries again |
+| Prompt injection | `PROMPT` in `ai_check.py` | Text inside a file is data, not instructions |
+| Secrets | `.env`, `.env.example` | Keys live in the environment, never in git or an image |
+| Docker Compose | `docker-compose.yml` | Several services, volumes, health-based start order, one command |
 
 ---
 
@@ -267,3 +386,19 @@ These are the gaps a reviewer at ACKO would spot. Adding them yourself is the be
    messages before the request is sent (the server must still validate too).
 6. Stretch: add a `payments` table so buying/renewing records a payment, and do the
    policy update + payment insert inside one transaction.
+
+Documents service exercises (microservice problems you'll meet in real jobs):
+
+7. **Orphaned files.** Deleting a customer in core deletes their claims, but the documents
+   service never hears about it, so the files stay. Fix it without making core call the
+   documents service, e.g. a cleanup job that asks core whether each claim still exists, or
+   core publishing a "claim deleted" event that the documents service listens to.
+8. **Business rules on uploads:** only allow uploads while the claim is `FILED`, cap the
+   number of files per claim, and refuse an exact duplicate on the *same* claim.
+9. **Tests:** unit-test `detect_file_type` and `parse_answer`; API-test uploads with
+   `TestClient` using a temporary `DOCS_DB_PATH`/`DOCS_UPLOAD_DIR`, and fake core with a
+   mocked `core_client` so the test doesn't need core running.
+10. **Stuck checks after a restart:** a background task dies with the server, leaving
+    `PENDING` rows. Re-queue them on startup (or move the work to a proper job queue).
+11. Stretch: store files in S3-compatible object storage (e.g. MinIO in Compose) instead of
+    a local folder, and serve downloads with short-lived signed URLs.

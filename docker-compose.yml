@@ -1,0 +1,54 @@
+# Mini ACKO: both microservices with one command.
+#
+#   docker compose up --build       build the images and start both services (add -d for background)
+#   docker compose logs -f          follow the logs of both
+#   docker compose down             stop; your data stays in the two volumes
+#   docker compose down -v          stop AND delete all data (both volumes)
+#
+# Then open http://127.0.0.1:8000 (web app). API docs: :8000/docs and :8001/docs.
+#
+# Concepts shown:
+# - Service discovery by name: inside the Compose network, the documents service reaches
+#   core at http://core:8000 ("core" is the service name below, used as a host name).
+# - Two different "addresses" for one service: containers use http://core:8000, while your
+#   browser uses http://127.0.0.1:8000 (the published port). That's why core is told the
+#   documents service's BROWSER address separately (DOCUMENTS_SERVICE_URL).
+# - Database per service: each service has its own volume; neither can see the other's data.
+# - depends_on + healthcheck: the documents service starts once core reports healthy.
+# - Secrets at run time: GROQ_API_KEY comes from .env (never committed, never in an image).
+
+name: mini-acko
+
+services:
+  core:
+    build: .
+    image: mini-acko-core
+    ports:
+      - "8000:8000"
+    environment:
+      DOCUMENTS_SERVICE_URL: http://127.0.0.1:8001
+    volumes:
+      - core-data:/data
+
+  documents:
+    build:
+      context: .
+      dockerfile: documents_service/Dockerfile
+    image: mini-acko-documents
+    ports:
+      - "8001:8001"
+    env_file:
+      - path: .env          # GROQ_API_KEY and GROQ_MODEL
+        required: false     # no .env? the service still runs, with the AI check off
+    environment:
+      CORE_API_URL: http://core:8000
+      ALLOWED_ORIGINS: http://127.0.0.1:8000,http://localhost:8000
+    volumes:
+      - documents-data:/data
+    depends_on:
+      core:
+        condition: service_healthy
+
+volumes:
+  core-data:
+  documents-data:

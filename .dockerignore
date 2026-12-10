@@ -11,3 +11,10 @@ __pycache__/
 .claude/
 .DS_Store
 running_command.txt
+
+# Uploaded files belong in a volume, never in an image.
+uploads/
+demo_uploads/
+
+# Secrets are passed in at run time (docker compose reads .env), never baked into an image.
+.env
